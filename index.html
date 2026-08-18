@@ -175,6 +175,19 @@ input[type=file]{font-size:14px;}
 .tbl-row .p{font-size:12.5px;font-weight:700;text-align:right;}
 .tbl-row .pb{height:3px;border-radius:2px;background:var(--line);margin-top:3px;overflow:hidden;}
 .axis{display:flex;justify-content:space-between;margin-top:6px;font:500 11px 'JetBrains Mono',monospace;color:var(--ghost);}
+.periodnav{display:flex;align-items:center;gap:8px;margin-bottom:14px;}
+.periodnav > button{
+  width:40px;height:40px;flex:none;border:1.5px solid var(--border);background:var(--surface);
+  border-radius:10px;font-size:17px;color:var(--ink);padding:0;
+}
+.periodnav > button:hover{background:var(--surface-2);}
+.periodnav > button:disabled{opacity:.3;}
+.periodnav .pl{
+  flex:1;min-width:0;border:none;background:none;padding:0 2px;text-align:left;
+  display:flex;flex-direction:column;gap:2px;
+}
+.periodnav .pl .t{font-family:'Space Grotesk',system-ui,sans-serif;font-size:18px;font-weight:700;letter-spacing:-0.01em;}
+.periodnav .pl .d{font-size:12px;color:var(--faint);}
 
 /* ---------- feuille modale ---------- */
 .sheet-backdrop{
@@ -339,6 +352,7 @@ let calDate = new Date();
 let calSelected = null;
 let planFilter = 'semaine';
 let recapPeriod = 'semaine';
+let recapAnchor = todayISO();
 let recapSport = 'tous';
 let settingsPage = null;
 
@@ -705,19 +719,40 @@ function viewProgramme(){
    ONGLET 4 — RÉCAP
    ============================================================ */
 function recapRange(){
-  const today = todayISO();
+  const anchor = recapAnchor;
   if(recapPeriod==='semaine'){
-    const [a,b] = weekRange(today);
-    return {a, b, title:`Semaine ${isoWeekNum(today)} · ${fmtDate(a)} au ${fmtDate(b)}`};
+    const [a,b] = weekRange(anchor);
+    return {a, b, title:`Semaine ${isoWeekNum(anchor)}`, detail:`${fmtDate(a)} au ${fmtDate(b)}`};
   }
   if(recapPeriod==='mois'){
-    const d = new Date();
+    const d = new Date(anchor+'T00:00:00');
     const a = toLocalISO(new Date(d.getFullYear(), d.getMonth(), 1));
     const b = toLocalISO(new Date(d.getFullYear(), d.getMonth()+1, 0));
-    return {a, b, title:cap(d.toLocaleDateString('fr-FR',{month:'long',year:'numeric'}))};
+    return {a, b, title:cap(d.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})), detail:''};
   }
-  const y = new Date().getFullYear();
-  return {a:y+'-01-01', b:y+'-12-31', title:'Année '+y};
+  const y = Number(anchor.slice(0,4));
+  return {a:y+'-01-01', b:y+'-12-31', title:'Année '+y, detail:''};
+}
+/* décale la période affichée de n crans (semaine, mois ou année) */
+function shiftRecap(n){
+  const d = new Date(recapAnchor+'T00:00:00');
+  if(recapPeriod==='semaine') d.setDate(d.getDate()+7*n);
+  else if(recapPeriod==='mois') d.setMonth(d.getMonth()+n, 1);
+  else d.setFullYear(d.getFullYear()+n, 0, 1);
+  recapAnchor = toLocalISO(d);
+}
+/* la période en cours est-elle celle d'aujourd'hui ? */
+function recapIsCurrent(){
+  const t = todayISO();
+  if(recapPeriod==='semaine') return weekRange(recapAnchor)[0] === weekRange(t)[0];
+  if(recapPeriod==='mois') return recapAnchor.slice(0,7) === t.slice(0,7);
+  return recapAnchor.slice(0,4) === t.slice(0,4);
+}
+/* valeur et type de champ du sélecteur direct de période */
+function recapPickerAttrs(){
+  if(recapPeriod==='semaine') return {type:'date', value:recapAnchor};
+  if(recapPeriod==='mois') return {type:'month', value:recapAnchor.slice(0,7)};
+  return {type:'number', value:recapAnchor.slice(0,4)};
 }
 
 function curveSVG(values, labels, unitLabel){
@@ -743,7 +778,7 @@ function curveSVG(values, labels, unitLabel){
 function recapSeries(a, b){
   const inP = SESSIONS.filter(s=>inRange(s.date, a, b));
   if(recapPeriod==='semaine'){
-    const days = weekData(todayISO());
+    const days = weekData(recapAnchor);
     return {values: days.map(d=>d.duration), labels:['L','M','M','J','V','S','D']};
   }
   if(recapPeriod==='mois'){
@@ -766,7 +801,8 @@ function recapSeries(a, b){
 }
 
 function viewRecap(){
-  const {a, b, title} = recapRange();
+  const {a, b, title, detail} = recapRange();
+  const picker = recapPickerAttrs();
   const inP = SESSIONS.filter(s=>inRange(s.date, a, b)).sort((x,y)=>y.date.localeCompare(x.date));
   const totalDur = inP.reduce((acc,s)=>acc+(Number(s.duration)||0),0);
   const totalKm = inP.reduce((acc,s)=>acc+(Number(s.distance)||0),0);
@@ -820,7 +856,18 @@ function viewRecap(){
   </div>
 
   <div>
-    <div class="kicker" style="margin-bottom:10px;">${title}</div>
+    <div class="periodnav">
+      <button data-act="recap-shift" data-n="-1" aria-label="Période précédente">‹</button>
+      <button class="pl" data-act="recap-pick">
+        <span class="t">${title}</span>
+        ${detail?`<span class="d">${detail}</span>`:''}
+      </button>
+      <button data-act="recap-shift" data-n="1" aria-label="Période suivante" ${recapIsCurrent()?'disabled':''}>›</button>
+    </div>
+    <div id="recapPicker" style="display:none;margin-bottom:14px;">
+      <input type="${picker.type}" id="recapPickerInput" value="${picker.value}" ${recapPeriod==='annee'?'min="2000" max="2100"':''}>
+      ${recapIsCurrent()?'':`<button class="btn ghost block" data-act="recap-now" style="margin-top:8px;">Revenir à la période en cours</button>`}
+    </div>
     <div class="stats3">
       <div><div class="n">${formatDuration(totalDur)||'0min'}</div><div class="l">durée</div></div>
       <div><div class="n">${inP.length}</div><div class="l">séances</div></div>
@@ -1801,6 +1848,15 @@ document.addEventListener('click', async (e)=>{
     case 'plan-filter': planFilter = el.dataset.v; renderAll(); break;
 
     case 'recap-period': recapPeriod = el.dataset.v; renderAll(); break;
+    case 'recap-shift': shiftRecap(Number(el.dataset.n)); renderAll(); break;
+    case 'recap-now': recapAnchor = todayISO(); renderAll(); break;
+    case 'recap-pick': {
+      const box = document.getElementById('recapPicker');
+      const open = box.style.display === 'none';
+      box.style.display = open ? 'block' : 'none';
+      if(open) document.getElementById('recapPickerInput').focus();
+      break;
+    }
     case 'recap-sport': recapSport = el.dataset.v; renderAll(); break;
 
     case 'settings-page': settingsPage = el.dataset.p; renderAll(); document.getElementById('pane4').scrollTop = 0; break;
@@ -1840,6 +1896,13 @@ document.addEventListener('change', (e)=>{
   if(t.id==='filePdf' && t.files[0]) handlePdfFile(t.files[0]);
   if(t.id==='fileGarmin' && t.files[0]) handleGarminFile(t.files[0]);
   if(t.id==='fileC2' && t.files[0]) handleConcept2File(t.files[0]);
+  if(t.id==='recapPickerInput'){
+    const v = t.value;
+    if(recapPeriod==='semaine' && v) recapAnchor = v;
+    else if(recapPeriod==='mois' && v) recapAnchor = v+'-01';
+    else if(recapPeriod==='annee' && v && v.length===4) recapAnchor = v+'-01-01';
+    renderAll();
+  }
   if(t.id==='fileBackup' && t.files[0]) importBackup(t.files[0], document.getElementById('backupStatus'));
 });
 
